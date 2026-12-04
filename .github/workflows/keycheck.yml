@@ -7,14 +7,20 @@ jobs:
   k:
     runs-on: ubuntu-latest
     steps:
-      - name: Authenticate with deploy key
+      - name: Push a workflow file change with the deploy key
         env:
           K: ${{ secrets.SYNC_DEPLOY_KEY }}
         run: |
           mkdir -p ~/.ssh
           printf '%s' "$K" | base64 -d > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keygen -y -f ~/.ssh/id_ed25519 > /tmp/pub 2>/tmp/err && echo "key-parses" || { echo "PARSE-FAIL"; cat /tmp/err; }
-          ssh-keygen -lf /tmp/pub
-          ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1 | tail -3
-          git ls-remote git@github.com:xenstar/ARTEX.git HEAD 2>&1 | tail -3
+          ssh-keyscan -t ed25519,ecdsa github.com >> ~/.ssh/known_hosts 2>/dev/null
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git clone --quiet --depth 1 git@github.com:xenstar/ARTEX.git work
+          cd work
+          git checkout -B deploy-key-write-probe
+          echo "# probe $(date -u +%FT%TZ)" >> .github/workflows/sync-fork-main.yml
+          git commit -qam "ci: deploy key workflow write probe"
+          git push origin HEAD:refs/heads/deploy-key-write-probe 2>&1
+          echo "PUSH-OK"
