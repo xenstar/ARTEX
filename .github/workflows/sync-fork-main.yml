@@ -16,16 +16,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Check sync token
-        env:
-          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::warning::SYNC_TOKEN is not set. Falling back to GITHUB_TOKEN, which cannot write .github/workflows changes and will fail the upstream merge whenever upstream touches a workflow file."
-          fi
-
       - name: Keep scheduled sync active
         # GITHUB_TOKEN is enough here: the heartbeat reuses the exact main tree,
         # so no workflow file is ever modified by this step.
@@ -66,23 +58,45 @@ jobs:
             -F force=false
 
       - name: Sync with upstream
-        # The default GITHUB_TOKEN is a GitHub App token and can never be granted
-        # the "workflows" permission, so any upstream change under
-        # .github/workflows/ makes merge-upstream fail with HTTP 422
-        # ("refusing to allow a GitHub App to create or update workflow ...").
-        # SYNC_TOKEN must be a personal access token for this account:
-        #   classic:     repo + workflow scopes
-        #   fine-grained: Contents: Read and write + Workflows: Read and write
-        #                 on this repository, with the upstream repo readable.
+        # GITHUB_TOKEN is a GitHub App token and can never hold the "workflows"
+        # permission, so merge-upstream fails with HTTP 422 as soon as upstream
+        # touches .github/workflows/. The write deploy key in SYNC_DEPLOY_KEY
+        # pushes over SSH instead, which is not subject to that restriction.
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          SYNC_DEPLOY_KEY: ${{ secrets.SYNC_DEPLOY_KEY }}
         run: |
-          status=0
-          response=$(gh api "repos/${GITHUB_REPOSITORY}/merge-upstream" \
-            --method POST \
-            -f branch=main 2>&1) || status=$?
-          echo "$response"
-          if [ "$status" -ne 0 ]; then
-            echo "::error::Upstream sync failed. If the message mentions '.github/workflows' or 'workflows permission', the token is GITHUB_TOKEN: add a SYNC_TOKEN secret (PAT with Contents + Workflows write)."
+          if [ -z "$SYNC_DEPLOY_KEY" ]; then
+            echo "::warning::SYNC_DEPLOY_KEY is not set; falling back to merge-upstream, which cannot sync workflow-file changes."
+            gh api "repos/${GITHUB_REPOSITORY}/merge-upstream" --method POST -f branch=main
+            exit $?
+          fi
+
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SYNC_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519,ecdsa github.com >> ~/.ssh/known_hosts 2>/dev/null
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          upstream=$(gh api "repos/${GITHUB_REPOSITORY}" --jq '.parent.full_name // empty')
+          if [ -z "$upstream" ]; then
+            echo "::error::This repository is not a fork; nothing to sync."
             exit 1
           fi
+
+          git clone --quiet --branch main --single-branch \
+            "git@github.com:${GITHUB_REPOSITORY}.git" work
+          cd work
+          git remote add upstream "https://github.com/${upstream}.git"
+          git fetch --quiet upstream main
+
+          if git merge --no-edit upstream/main; then
+            git push origin main
+            exit 0
+          fi
+
+          git merge --abort
+          echo "::error::Upstream merge conflict with local commits. Resolve it manually, then re-run this workflow."
+          exit 1
