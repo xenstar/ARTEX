@@ -62,6 +62,8 @@ jobs:
         # permission, so merge-upstream fails with HTTP 422 as soon as upstream
         # touches .github/workflows/. The write deploy key in SYNC_DEPLOY_KEY
         # pushes over SSH instead, which is not subject to that restriction.
+        # SYNC_DEPLOY_KEY holds the base64 of the key file (single line, so no
+        # encoding/newline damage when it is stored as a secret).
         env:
           GH_TOKEN: ${{ github.token }}
           SYNC_DEPLOY_KEY: ${{ secrets.SYNC_DEPLOY_KEY }}
@@ -73,7 +75,7 @@ jobs:
           fi
 
           mkdir -p ~/.ssh
-          printf '%s\n' "$SYNC_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          printf '%s' "$SYNC_DEPLOY_KEY" | base64 -d > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -t ed25519,ecdsa github.com >> ~/.ssh/known_hosts 2>/dev/null
 
