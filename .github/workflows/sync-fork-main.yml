@@ -1,5 +1,6 @@
 name: Sync fork main from upstream
 
+# Upstream is a busy repo; poll every 8 hours (00:17, 08:17, 16:17 UTC).
 on:
   schedule:
     - cron: "17 */8 * * *"
@@ -15,9 +16,19 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - name: Check sync token
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::warning::SYNC_TOKEN is not set. Falling back to GITHUB_TOKEN, which cannot write .github/workflows changes and will fail the upstream merge whenever upstream touches a workflow file."
+          fi
+
       - name: Keep scheduled sync active
+        # GITHUB_TOKEN is enough here: the heartbeat reuses the exact main tree,
+        # so no workflow file is ever modified by this step.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -55,9 +66,24 @@ jobs:
             -F force=false
 
       - name: Sync with upstream
+        # The default GITHUB_TOKEN is a GitHub App token and can never be granted
+        # the "workflows" permission, so any upstream change under
+        # .github/workflows/ makes merge-upstream fail with HTTP 422
+        # ("refusing to allow a GitHub App to create or update workflow ...").
+        # SYNC_TOKEN must be a personal access token for this account:
+        #   classic:     repo + workflow scopes
+        #   fine-grained: Contents: Read and write + Workflows: Read and write
+        #                 on this repository, with the upstream repo readable.
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
         run: |
-          gh api "repos/${GITHUB_REPOSITORY}/merge-upstream" \
+          set -o pipefail
+          response=$(gh api "repos/${GITHUB_REPOSITORY}/merge-upstream" \
             --method POST \
-            -f branch=main
+            -f branch=main 2>&1)
+          status=$?
+          echo "$response"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Upstream sync failed. If the message mentions '.github/workflows' or 'workflows permission', the token is GITHUB_TOKEN: add a SYNC_TOKEN secret (PAT with Contents + Workflows write)."
+            exit 1
+          fi
