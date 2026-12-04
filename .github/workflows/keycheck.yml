@@ -1,0 +1,24 @@
+name: keycheck
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  k:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect deploy key secret
+        env:
+          K: ${{ secrets.SYNC_DEPLOY_KEY }}
+        run: |
+          printf '%s' "$K" | wc -c
+          printf '%s' "$K" | sha256sum
+          printf '%s\n' "$K" > /tmp/k
+          if ssh-keygen -y -f /tmp/k > /tmp/pub 2>/tmp/err; then
+            echo "key-parses"
+            cat /tmp/pub | ssh-keygen -lf -
+          else
+            echo "key-broken"
+            cat /tmp/err
+          fi
+          head -c 64 /tmp/k | od -c | head -3
