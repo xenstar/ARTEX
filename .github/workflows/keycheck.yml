@@ -7,18 +7,15 @@ jobs:
   k:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect deploy key secret
+      - name: Authenticate with deploy key
         env:
           K: ${{ secrets.SYNC_DEPLOY_KEY }}
         run: |
-          printf '%s' "$K" | wc -c
-          printf '%s' "$K" | sha256sum
           printf '%s\n' "$K" > /tmp/k
-          if ssh-keygen -y -f /tmp/k > /tmp/pub 2>/tmp/err; then
-            echo "key-parses"
-            cat /tmp/pub | ssh-keygen -lf -
-          else
-            echo "key-broken"
-            cat /tmp/err
-          fi
-          head -c 64 /tmp/k | od -c | head -3
+          chmod 600 /tmp/k
+          ssh-keygen -y -f /tmp/k | ssh-keygen -lf - || echo "PARSE-FAIL"
+          export GIT_SSH_COMMAND='ssh -i /tmp/k -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes'
+          echo "--- ls-remote ---"
+          git ls-remote git@github.com:xenstar/ARTEX.git HEAD 2>&1 | tail -5
+          echo "--- ssh -T ---"
+          ssh -i /tmp/k -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1 | tail -5
